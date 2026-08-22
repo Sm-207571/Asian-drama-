@@ -1,40 +1,41 @@
 import requests
 from bs4 import BeautifulSoup
 
-class DramaSukiScraper:
-    def __init__(self):
-        self.base_url = "https://dramasuki.xyz"
-        self.headers = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
+BASE_URL = "https://dramasuki.xyz"
+HEADERS = {'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36'}
 
-    def search(self, query):
-        try:
-            search_url = f"{self.base_url}/?s={query}"
-            response = requests.get(search_url, headers=self.headers, timeout=10)
-            soup = BeautifulSoup(response.text, 'html.parser')
-            results = []
-            for a_tag in soup.find_all('a', href=True):
-                title = a_tag.text.strip()
-                link = a_tag['href']
-                if title and query.lower() in title.lower() and link.startswith(self.base_url):
-                    results.append({'title': title, 'url': link})
-            return results
-        except Exception:
-            return []
-
-    def get_streams(self, page_url):
-        try:
-            response = requests.get(page_url, headers=self.headers, timeout=10)
-            soup = BeautifulSoup(response.text, 'html.parser')
-            streams = []
-            for a_tag in soup.find_all('a', href=True):
+def get_streams(media_type, media_id, config):
+    """
+    الدالة الرئيسية التي يطلبها التطبيق مباشرة
+    """
+    streams = []
+    try:
+        # البحث عن العنوان أو معرف المادة
+        search_url = f"{BASE_URL}/?s={media_id}"
+        response = requests.get(search_url, headers=HEADERS, timeout=10)
+        soup = BeautifulSoup(response.text, 'html.parser')
+        
+        # جلب أول رابط نتيجة يطابق البحث
+        target_page = None
+        for a_tag in soup.find_all('a', href=True):
+            if media_id.lower() in a_tag.text.lower() and a_tag['href'].startswith(BASE_URL):
+                target_page = a_tag['href']
+                break
+                
+        # إذا وجد الصفحة، يدخل يستخرج روابط الفيديو المباشرة
+        if target_page:
+            page_resp = requests.get(target_page, headers=HEADERS, timeout=10)
+            page_soup = BeautifulSoup(page_resp.text, 'html.parser')
+            
+            for a_tag in page_soup.find_all('a', href=True):
                 file_url = a_tag['href']
                 if any(file_url.lower().endswith(ext) for ext in ['.mp4', '.mkv', '.avi', '.mov']):
-                    quality_label = a_tag.text.strip() or "Direct Stream"
                     streams.append({
-                        'quality': quality_label,
-                        'url': file_url,
-                        'headers': {'Referer': self.base_url}
+                        'name': 'Dramasuki RAW',
+                        'title': a_tag.text.strip() or 'Direct Stream',
+                        'url': file_url
                     })
-            return streams
-        except Exception:
-            return []
+    except Exception as e:
+        print(f"Error fetching streams: {e}")
+        
+    return streams
