@@ -1,0 +1,86 @@
+import requests
+from bs4 import BeautifulSoup
+import re
+
+BASE_URL = "https://dramaday.me"
+HEADERS = {
+    'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/122.0.0.0 Safari/537.36',
+    'Accept': 'text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8'
+}
+
+def resolve_media_id(media_id):
+    """تحويل IMDb ID إلى اسم المسلسل النصي"""
+    query = str(media_id).strip()
+    if query.startswith('tt') and query[2:].isdigit():
+        try:
+            tmdb_req = requests.get(
+                f"https://api.themoviedb.org/3/find/{query}?api_key=15d2ea6d0da1d514f4320a7707e30d7a&external_source=imdb_id",
+                timeout=5
+            )
+            if tmdb_req.status_code == 200:
+                data = tmdb_req.json()
+                results = data.get('tv_results') or data.get('movie_results')
+                if results:
+                    return results[0].get('name') or results[0].get('title') or query
+        except Exception:
+            pass
+    return query
+
+def get_streams(media_type, media_id, config):
+    streams = []
+    try:
+        search_query = resolve_media_id(media_id)
+        search_url = f"{BASE_URL}/?s={requests.utils.quote(search_query)}"
+        
+        response = requests.get(search_url, headers=HEADERS, timeout=10)
+        if response.status_code != 200:
+            return streams
+            
+        soup = BeautifulSoup(response.text, 'html.parser')
+        
+        # استخراج روابط الصفحات الخاصة بالمسلسل من نتائج البحث
+        target_pages = []
+        for article in soup.find_all('article'):
+            a_tag = article.find('a', href=True)
+            if a_tag and a_tag['href'].startswith(BASE_URL):
+                target_pages.append(a_tag['href'])
+                
+        if not target_pages:
+            for a_tag in soup.find_all('a', href=True):
+                href = a_tag['href']
+                if href.startswith(BASE_URL) and href != BASE_URL and '/category/' not in href:
+                    target_pages.append(href)
+                    break
+
+        # فحص صفحات المسلسل لجلب روابط السيرفرات والتحميل المباشر
+        for page_url in target_pages[:2]:
+            try:
+                page_resp = requests.get(page_url, headers=HEADERS, timeout=8)
+                if page_resp.status_code != 200:
+                    continue
+                    
+                page_soup = BeautifulSoup(page_resp.text, 'html.parser')
+                
+                # جلب جميع الروابط الخارجية (Mega, Rapidgator, Terabox, Stream)
+                for a_tag in page_soup.find_all('a', href=True):
+                    file_url = a_tag['href']
+                    label = a_tag.text.strip()
+                    
+                    # استبعاد الروابط الداخلية للموقع
+                    if BASE_URL in file_url or file_url.startswith('#'):
+                        continue
+                        
+                    # تصفية سيرفرات التنزيل والمشاهدة الشائعة في DramaDay
+                    if any(domain in file_url.lower() for domain in ['mega.nz', 'rapidgator', 'terabox', 'drive', 'stream', 'pixeldrain']):
+                        streams.append({
+                            'name': 'DramaDay RAW',
+                            'title': label or 'Download / Stream Link',
+                            'url': file_url
+                        })
+            except Exception:
+                continue
+
+    except Exception:
+        pass
+
+    return streams
